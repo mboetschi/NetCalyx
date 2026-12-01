@@ -1,0 +1,148 @@
+// Copyright (C) 2026-present The NetCalyx Authors.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//    http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+// implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+mod config;
+mod nl6;
+mod yang_validator;
+
+use crate::Endpoints;
+use crate::kafka::{consumer, recv_json};
+use crate::schema_registry::verify_registered_schema;
+use anyhow::{Context as _, Result, anyhow};
+use config::{Expect, YangPushTest};
+use nl6::perform_action;
+use rdkafka::Message;
+use rdkafka::consumer::StreamConsumer;
+use rdkafka::message::{BorrowedMessage, Headers};
+use serde_json::Value;
+use std::collections::HashSet;
+use std::path::Path;
+use std::time::Duration;
+use tokio::time::Instant;
+use yang_validator::{YangContextCache, validate_message};
+
+pub(crate) async fn run(
+    scenario_dir: &Path,
+    cache_dir: &Path,
+    endpoints: &Endpoints,
+) -> Result<()> {
+    let test = YangPushTest::load(&scenario_dir.join("test.yml"))?;
+    let name = scenario_dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .context("scenario directory has no name")?;
+    eprintln!("Running scenario: {name}");
+
+    let group = format!("netcalyx-e2e-{name}-{}", std::process::id());
+    let consumer = consumer(
+        &endpoints.kafka_bootstrap_servers(),
+        &group,
+        &endpoints.topic,
+    )?;
+
+    if let Some(action) = &test.action {
+        perform_action(&endpoints.nl6_api_url(), action, endpoints.router_ip).await?;
+    }
+
+    let message = await_matching_message(&consumer, &test.expect).await?;
+    let extra_message_deadline = test
+        .expect
+        .exactly_one_matching_message_window_seconds
+        .map(|seconds| Instant::now() + Duration::from_secs(seconds.get()));
+
+    verify_message(&message, &test, endpoints, cache_dir).await?;
+
+    if let Some(deadline) = extra_message_deadline {
+        ensure_no_extra_matches(&consumer, &test.expect, deadline).await?;
+    }
+    Ok(())
+}
+
+/// Waits for the first record that matches the expectation.
+async fn await_matching_message<'a>(
+    consumer: &'a StreamConsumer,
+    expect: &Expect,
+) -> Result<BorrowedMessage<'a>> {
+    let deadline = Instant::now() + Duration::from_secs(expect.timeout_seconds.get());
+    let mut content_keys = HashSet::new();
+    loop {
+        let Some((message, json)) = recv_json(consumer, deadline).await? else {
+            return Err(anyhow!(
+                "Expected a matching message for subscription {} at {} within {} seconds, but received none (observed content types: {content_keys:?})",
+                expect.subscription_id,
+                expect.update_pointer(),
+                expect.timeout_seconds
+            ));
+        };
+        if let Some(contents) = json
+            .pointer(&expect.contents_pointer)
+            .and_then(Value::as_object)
+        {
+            content_keys.extend(contents.keys().cloned());
+        }
+        if expect.matches(&json) {
+            return Ok(message);
+        }
+    }
+}
+
+/// Checks the registered schema and validates the record against it.
+async fn verify_message(
+    message: &BorrowedMessage<'_>,
+    test: &YangPushTest,
+    endpoints: &Endpoints,
+    cache_dir: &Path,
+) -> Result<()> {
+    let validation = &test.validation;
+    let schema_id = message
+        .headers()
+        .and_then(|headers| headers.iter().find(|header| header.key == "schema-id"))
+        .and_then(|header| header.value)
+        .context("Kafka record has no schema-id header")?;
+    let registry_url = endpoints.schema_registry_url();
+    verify_registered_schema(&registry_url, schema_id, &validation.registry_response).await?;
+    let mut yang_ctx_cache = YangContextCache::new();
+    validate_message(
+        message,
+        &registry_url,
+        cache_dir,
+        validation.anydata_strict_validation,
+        &mut yang_ctx_cache,
+    )
+    .await
+    .with_context(|| {
+        format!(
+            "E2E test framework failed to validate Kafka record for subscription {}",
+            test.expect.subscription_id
+        )
+    })
+}
+
+/// Fails if another matching record arrives before `deadline`.
+async fn ensure_no_extra_matches(
+    consumer: &StreamConsumer,
+    expect: &Expect,
+    deadline: Instant,
+) -> Result<()> {
+    while let Some((_, json)) = recv_json(consumer, deadline).await? {
+        if expect.matches(&json) {
+            return Err(anyhow!(
+                "Expected exactly one matching message for subscription {}, but received an extra matching message",
+                expect.subscription_id
+            ));
+        }
+    }
+    Ok(())
+}
