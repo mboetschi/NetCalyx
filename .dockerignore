@@ -7,6 +7,8 @@
 !crates/
 !fuzz/Cargo.toml
 !fuzz/fuzz_targets/
+!e2e/Cargo.toml
+!e2e/yangpush/test.rs
 !LICENSE
 !NOTICE
 # shadow-rs reads the commit, branch and tag from these at build time. The
@@ -19,3 +21,4 @@
 **/target/
 **/kafka-yang-consumer-cache/
 **/tests/trybuild/*.stderr
+crates/collector/tests/yangpush_e2e/keys/
