@@ -1,0 +1,6 @@
+{
+  "start_ip": "10.42.0.1",
+  "device_count": 1,
+  "resource_file": "huawei_ne8000.json",
+  "yang_push": { "collector": "10.254.0.1:10100" }
+}

@@ -21,6 +21,7 @@ members = [
     "crates/pcap-decoder",
     "crates/pcap-tools",
     "crates/netconf-proto",
+    "e2e",
     "fuzz",
 ]
 resolver = "2"

@@ -2992,6 +2992,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "netcalyx-e2e"
+version = "0.4.0"
+dependencies = [
+ "anyhow",
+ "rdkafka",
+ "reqwest",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "netcalyx-flow-pkt"
 version = "0.4.0"
 dependencies = [

@@ -1,0 +1,93 @@
+name: E2E (temporary)
+
+on:
+  push:
+    branches: ["e2e-github-action"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUSTFLAGS: -Dwarnings
+
+jobs:
+  build-collector-docker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # shadow-rs embeds tag and commit information
+          persist-credentials: false
+      - name: Build netcalyx-collector image
+        run: docker build -f crates/collector/Dockerfile -t netcalyx-collector .
+      - name: Save image
+        run: docker save netcalyx-collector | gzip > netcalyx-collector-image.tar.gz
+      - uses: actions/upload-artifact@v7
+        with:
+          name: netcalyx-collector-image
+          path: netcalyx-collector-image.tar.gz
+          retention-days: 1
+          compression-level: 0 # already gzipped
+
+  e2e:
+    needs: build-collector-docker
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Install curl-dev
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libcurl4-openssl-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/download-artifact@v8
+        with:
+          name: netcalyx-collector-image
+      - name: Load image
+        run: docker load < netcalyx-collector-image.tar.gz
+      - name: Build yang-consumer and test
+        run: |
+          cargo build --locked -p netcalyx-yang-consumer
+          cargo test --locked -p netcalyx-e2e --test yangpush --no-run
+      - name: Create NETCONF key
+        working-directory: e2e/yangpush
+        run: |
+          mkdir keys
+          ssh-keygen -q -t ed25519 -N '' -f keys/id_ed25519
+          chmod 644 keys/id_ed25519
+      - name: Start stack
+        run: docker compose -p netcalyx-e2e-yangpush -f e2e/yangpush/compose.yml up -d --wait
+      - name: Check NetCalyx is running
+        run: |
+          sleep 10
+          docker compose -p netcalyx-e2e-yangpush -f e2e/yangpush/compose.yml ps --status running --services | grep -qx netcalyx \
+            || { docker compose -p netcalyx-e2e-yangpush -f e2e/yangpush/compose.yml logs netcalyx; exit 1; }
+      - name: Create routers
+        run: |
+          curl -fsS -X POST http://127.0.0.1:8080/api/v1/devices \
+            -H 'Content-Type: application/json' -d @e2e/yangpush/devices.json
+      - name: Run test
+        run: cargo test --locked -p netcalyx-e2e --test yangpush -- --ignored --nocapture
+      - name: Collect stack logs
+        if: always()
+        run: |
+          mkdir -p e2e-logs
+          docker compose -p netcalyx-e2e-yangpush -f e2e/yangpush/compose.yml logs --no-color --timestamps > e2e-logs/yangpush.log
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: e2e-logs-yangpush
+          path: e2e-logs/
+          retention-days: 7
+      - name: Stop stack
+        if: always()
+        run: docker compose -p netcalyx-e2e-yangpush -f e2e/yangpush/compose.yml down -v
