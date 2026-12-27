@@ -1,18 +1,16 @@
 # Collector end-to-end tests
 
-Each scenario starts the collector together with its dependencies in Docker
-Compose, triggers some input, and lets a Rust test check what the collector
-produced. CI builds the collector image once and runs every directory under
-`scenarios/` as its own job.
+Each scenario starts the collector together with its dependencies in Docker Compose, triggers some input, and lets a Rust test check what the collector produced against what the simulator sent.
+CI builds the collector image once and runs every directory under `scenarios/` as its own job.
 
 Scenarios have a `type` that decides which stack and checks they use. Today
 there is one: [`yang-push`](#yang-push).
 
 ## Run locally
 
-Requirements: Docker Compose, Docker Buildx, Cargo, curl, jq, OpenSSL, `envsubst`
-(GNU gettext), the jq-wrapper version of `yq`, and `ssh-keygen`. The ports in
-[common/endpoints.env](common/endpoints.env) must be free.
+Requirements: Docker Compose, Docker Buildx, Cargo, OpenSSL, `envsubst` (GNU gettext), the jq-wrapper version of `yq`, `ssh-keygen`, and [`nl6-e2e`](https://nl6.eu/reference/e2e-runner).
+`nl6-e2e` must be the release that `E2E_NL6_VERSION` in [common/endpoints.env](common/endpoints.env) names, which is also the NL6 image the stack runs.
+The ports in [common/endpoints.env](common/endpoints.env) must be free.
 
 From the repository root:
 
@@ -33,19 +31,21 @@ logs to `crates/collector/e2e-tests/logs/` (or `$E2E_LOG_DIR`).
 
 ```text
 scenarios/<name>/
-├── setup.yml             # type, description and how to start the stack
+├── setup.yml             # type, description and whether the admin API is checked
 ├── netcalyx_config.yaml  # collector config
-└── verification.yml      # what to trigger, which message to expect and what to check
+├── test.yml              # nl6-e2e test file: routers, start order, input, waits
+└── verification.yml      # schema and admin API fixtures
 common/
 ├── run_scenario.sh       # starts the stack, runs the test, cleans up
-├── endpoints.env         # all hosts, ports and topic names, in one place
+├── start_netcalyx.sh     # starts the collector; called from test.yml
+├── endpoints.env         # NL6 release, hosts, ports and topic names, in one place
 ├── compose/              # Compose file per scenario type
 └── test_framework/       # Rust checker; code specific to a type lives in its own folder
 ```
 
-`run_scenario.sh` reads `setup.yml`, renders `netcalyx_config.yaml` (`${E2E_*}`
-placeholders come from `endpoints.env`), starts the stack for the scenario's
-`type`, and runs the test framework against `verification.yml`.
+`run_scenario.sh` reads `setup.yml`, renders `netcalyx_config.yaml` (`${E2E_*}` placeholders come from `endpoints.env`), starts the stack for the scenario's `type`, and runs `nl6-e2e` with `test.yml`.
+`nl6-e2e` writes `expected.json`, the list of messages NL6 sent.
+The test framework then checks the Kafka topic against `expected.json` and `verification.yml`.
 
 ## YANG-Push
 
@@ -59,19 +59,30 @@ The stack is Kafka, a schema registry, NL6 and NetCalyx.
 | `scenario2` | periodic updates, routers start first            |
 | `scenario3` | interface-down on-change update, collector first |
 
-**`setup.yml`**: `startup` (`collector-first` or `routers-first`), the NL6
-`router` request, and `admin_api: true` if the scenario also checks the
-collector's admin API.
+**`setup.yml`**: `admin_api: true` if the scenario also checks the collector's admin API.
 
-**`verification.yml`** (checked in this order):
-- `action` (optional): triggers something on the router, for example taking an
-  interface down. Without it, the test waits for the periodic updates.
-- `expect`: which Kafka record must arrive, identified by `subscription_id` and
-  update kind, within `timeout` (seconds). With `no_extra_match_window`
-  (seconds), no second matching record may arrive within that window after the
-  first one has been validated.
-- `validate`: the record must be valid against its YANG schema, and the registry
-  response must match `registry_response`. Only the top-level registry
-  timestamp `ts` is ignored because it varies between runs.
-- `admin_api` (optional): sends a request to the collector's admin API and
-  compares the response status and body.
+**`test.yml`**: an [`nl6-e2e` test file](https://nl6.eu/reference/e2e-runner).
+It creates the router and starts NetCalyx with a `run` step that calls `common/start_netcalyx.sh`.
+For collector first, that step is in `before_fleet`.
+It triggers input such as an interface going down, and waits until NL6 has sent the messages the scenario is about.
+`${E2E_*}` and `${KEYS_DIR}` come from the runner's environment.
+
+`start_netcalyx.sh` records when NetCalyx began to listen.
+A periodic update that NL6 sent only before that moment is not required, because nobody listened.
+
+The test framework reads the topic from its start and requires:
+- exactly one record for each `push-change-update` in `expected.json`,
+- at least one record for each subscription that sent a periodic `push-update` to the running collector,
+- no `push-change-update` that NL6 did not send.
+
+A periodic `push-update` that is not in `expected.json` is accepted, because the router keeps sending after the file is written.
+The framework reads for 5 seconds after the last required record, so it catches a duplicate that the collector publishes within that time.
+A `settle` step in `test.yml` gives the collector more time before the check starts.
+
+**`verification.yml`**:
+- `dropped` (optional): updates NL6 sends that the collector must not publish, each as `{subscription_id, kind}`.
+  No record may arrive for them.
+  `test.yml` must wait until NL6 has sent each of them to the running collector, or the check fails.
+- `validate`: the first record of every update must be valid against its YANG schema, and the registry response must match `registry_response`.
+  Only the top-level registry timestamp `ts` is ignored because it varies between runs.
+- `admin_api` (optional): sends a request to the collector's admin API and compares the response status and body.

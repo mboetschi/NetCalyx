@@ -1,0 +1,22 @@
+version: 1
+nl6:
+  flags: [-netconf-enable]
+  authorized_keys: ${KEYS_DIR}/id_ed25519.pub
+before_fleet:
+  - run: ../../common/start_netcalyx.sh
+fleet:
+  devices:
+    - start_ip: ${E2E_ROUTER_IP}
+      device_count: 1
+      resource_file: huawei_ne8000.json
+      yang_push: {collector: "${E2E_LISTENER_IP}:${E2E_LISTENER_PORT}"}
+steps:
+  - wait:
+      sent: {protocol: yang-push, kind: subscription-started, each_device: true, count: 4}
+      timeout: 60s
+  - interface: {device: "${E2E_ROUTER_IP}", ifindex: 3, oper: down}
+  - wait:
+      sent: {protocol: yang-push, kind: push-change-update, subscription_id: 11}
+      timeout: 30s
+  # Keep recording, so a duplicate update lands in expected.json.
+  - settle: 10s

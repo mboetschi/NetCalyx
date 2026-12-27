@@ -1,14 +1,15 @@
-expect:
-  subscription_id: 8
-  update: push-update
-  contents_pointer: /ietf-telemetry-message:message/payload/ietf-yp-notification:envelope/contents
-  timeout: 150
+# Strict validation loads only the modules a subscription names plus their
+# imports. Interface entries carry the identity iana-if-type:ethernetCsmacd,
+# which nothing imports, so the collector drops these updates.
+dropped:
+  - {subscription_id: 6, kind: push-update}
+  - {subscription_id: 12, kind: push-update}
 validate:
   anydata_strict_validation: true
   registry_response:
     subject: e2e.ietf-telemetry-message
     version: 4
-    guid: 2e6167c8-22d7-9f6a-3ed4-87f957dc5d9d
+    guid: 9be105e0-4feb-8c7e-fcba-30825603a4b0
     schemaType: YANG
     schema: |-
       module ietf-telemetry-message {
@@ -309,6 +310,18 @@ validate:
         }
       }
     references:
+    - name: huawei-ietf-interfaces-deviations-NE8000-F1A
+      subject: e2e.huawei-ietf-interfaces-deviations-NE8000-F1A
+      version: 1
+    - name: huawei-ietf-ip-deviations-NE8000-F1A
+      subject: e2e.huawei-ietf-ip-deviations-NE8000-F1A
+      version: 1
+    - name: huawei-ietf-yang-push-deviations-NE8000-F1A
+      subject: e2e.huawei-ietf-yang-push-deviations-NE8000-F1A
+      version: 1
+    - name: huawei-ietf-yang-push-revision-deviations-NE8000-F1A
+      subject: e2e.huawei-ietf-yang-push-revision-deviations-NE8000-F1A
+      version: 1
     - name: ietf-distributed-notif
       subject: e2e.ietf-distributed-notif
       version: 2
@@ -320,9 +333,6 @@ validate:
       version: 2
     - name: ietf-udp-notif-transport
       subject: e2e.ietf-udp-notif-transport
-      version: 2
-    - name: ietf-yang-push-revision
-      subject: e2e.ietf-yang-push-revision
       version: 2
     - name: ietf-yang-push-telemetry-message
       subject: e2e.ietf-yang-push-telemetry-message
@@ -355,38 +365,17 @@ admin_api:
       "10.42.0.1":
         buffered_packet_count: 0
         subscriptions:
-          "8":
+          "12":
             buffered_packet_count: 0
-            stored_content_id: "07d95ef2e73226b0753c450c4b38381d2520b720c3220d63033d495af5425324"
             schema_fetch_pending: false
             schema_loaded: true
+            stored_content_id: "5dd52cae641df14c37cb52a2bca9a1d4eca390ff9a7cba390a862c926d7b0550"
             subscription_info:
-              content_id: "359269606"
+              content_id: "157030466"
               encoding: "ietf-subscribed-notifications:encode-json"
-              id: 8
+              id: 12
               models:
-                - name: ietf-interfaces
-                  revision: "2018-02-20"
-              peer_ip: "10.42.0.1"
-              target:
-                "ietf-yang-push:datastore": "ietf-datastores:operational"
-                "ietf-yang-push:datastore-xpath-filter": "/ietf-interfaces:interfaces/interface/statistics"
-              transport: "ietf-udp-notif-transport:udp-notif"
-              update_trigger:
-                "ietf-yang-push:periodic":
-                  anchor-time: "2025-01-01T00:00:30Z"
-                  period: 6000
-          "9":
-            buffered_packet_count: 0
-            stored_content_id: "07d95ef2e73226b0753c450c4b38381d2520b720c3220d63033d495af5425324"
-            schema_fetch_pending: false
-            schema_loaded: true
-            subscription_info:
-              content_id: "359269606"
-              encoding: "ietf-subscribed-notifications:encode-json"
-              id: 9
-              models:
-                - name: ietf-interfaces
+                - name: "ietf-interfaces"
                   revision: "2018-02-20"
               peer_ip: "10.42.0.1"
               target:
@@ -395,5 +384,47 @@ admin_api:
               transport: "ietf-udp-notif-transport:udp-notif"
               update_trigger:
                 "ietf-yang-push:periodic":
-                  anchor-time: "2025-01-01T00:00:30Z"
+                  "anchor-time": "2025-01-01T00:00:30Z"
+                  period: 6000
+          "6":
+            buffered_packet_count: 0
+            schema_fetch_pending: false
+            schema_loaded: true
+            stored_content_id: "5dd52cae641df14c37cb52a2bca9a1d4eca390ff9a7cba390a862c926d7b0550"
+            subscription_info:
+              content_id: "157030466"
+              encoding: "ietf-subscribed-notifications:encode-json"
+              id: 6
+              models:
+                - name: "ietf-interfaces"
+                  revision: "2018-02-20"
+              peer_ip: "10.42.0.1"
+              target:
+                "ietf-yang-push:datastore": "ietf-datastores:operational"
+                "ietf-yang-push:datastore-xpath-filter": "/ietf-interfaces:interfaces/interface"
+              transport: "ietf-udp-notif-transport:udp-notif"
+              update_trigger:
+                "ietf-yang-push:periodic":
+                  "anchor-time": "2025-01-01T00:00:30Z"
+                  period: 6000
+          "8":
+            buffered_packet_count: 0
+            schema_fetch_pending: false
+            schema_loaded: true
+            stored_content_id: "5dd52cae641df14c37cb52a2bca9a1d4eca390ff9a7cba390a862c926d7b0550"
+            subscription_info:
+              content_id: "157030466"
+              encoding: "ietf-subscribed-notifications:encode-json"
+              id: 8
+              models:
+                - name: "ietf-interfaces"
+                  revision: "2018-02-20"
+              peer_ip: "10.42.0.1"
+              target:
+                "ietf-yang-push:datastore": "ietf-datastores:operational"
+                "ietf-yang-push:datastore-xpath-filter": "/ietf-interfaces:interfaces/interface/statistics"
+              transport: "ietf-udp-notif-transport:udp-notif"
+              update_trigger:
+                "ietf-yang-push:periodic":
+                  "anchor-time": "2025-01-01T00:00:30Z"
                   period: 6000

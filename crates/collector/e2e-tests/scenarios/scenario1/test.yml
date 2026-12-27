@@ -1,0 +1,27 @@
+version: 1
+nl6:
+  flags: [-netconf-enable]
+  authorized_keys: ${KEYS_DIR}/id_ed25519.pub
+before_fleet:
+  - run: ../../common/start_netcalyx.sh
+fleet:
+  devices:
+    - start_ip: ${E2E_ROUTER_IP}
+      device_count: 1
+      resource_file: huawei_ne8000.json
+      yang_push: {collector: "${E2E_LISTENER_IP}:${E2E_LISTENER_PORT}"}
+steps:
+  - wait:
+      sent: {protocol: yang-push, kind: push-update, subscription_id: 8}
+      timeout: 150s
+  # verification.yml lists the updates of these subscriptions as dropped. The
+  # check needs nl6 to have sent each of them.
+  - wait:
+      sent: {protocol: yang-push, kind: push-update, subscription_id: 6}
+      timeout: 150s
+  - wait:
+      sent: {protocol: yang-push, kind: push-update, subscription_id: 11}
+      timeout: 150s
+  - wait:
+      sent: {protocol: yang-push, kind: push-update, subscription_id: 12}
+      timeout: 150s

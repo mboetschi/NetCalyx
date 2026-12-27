@@ -3056,6 +3056,11 @@ pub(crate) fn generate_ie_deser_main(
 
         impl<'a> netcalyx_parse_utils::ReadablePduWithTwoInputs<'a, &IE, u16, LocatedFieldParsingError<'a>>
         for Field {
+            // One match arm per information element. Without optimization
+            // every arm keeps its own stack slots, so a debug build's frame
+            // is larger than Clippy's threshold. The lint is newer than the
+            // stable toolchain, which must not warn about its name.
+            #[allow(unknown_lints, clippy::large_unopt_stack_frames)]
             #[inline]
             fn from_wire(
                 buf: netcalyx_parse_utils::Span<'a>,

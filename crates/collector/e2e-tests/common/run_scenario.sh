@@ -54,9 +54,8 @@ scenario=${scenario_dir##*/}
 set -a
 source "$e2e_dir/common/endpoints.env"
 set +a
-nl6_api_url="http://$E2E_HOST_IP:$E2E_NL6_HOST_PORT/api/v1"
 
-for command in docker cargo curl jq envsubst ssh-keygen yq; do
+for command in docker cargo envsubst nl6-e2e ssh-keygen yq; do
   if ! command -v "$command" > /dev/null; then
     echo "$command is required (see the requirements in the e2e README)" >&2
     exit 1
@@ -65,6 +64,17 @@ done
 if yq --version 2>&1 | grep -q mikefarah; then
   echo "yq must be the jq-wrapper version, not mikefarah/yq" >&2
   exit 1
+fi
+
+# The runner reads nl6's journal, so it must be of the same release as the
+# nl6 image. A custom NL6_IMAGE is the caller's responsibility.
+if [[ -z "${NL6_IMAGE:-}" ]]; then
+  export NL6_IMAGE="ghcr.io/labmonkeys-space/nl6:${E2E_NL6_VERSION:?}"
+  runner_version=$(nl6-e2e -version)
+  if [[ "$runner_version" != "$E2E_NL6_VERSION" ]]; then
+    echo "nl6-e2e is $runner_version, but endpoints.env asks for nl6 $E2E_NL6_VERSION" >&2
+    exit 1
+  fi
 fi
 
 setup_file="$scenario_dir/setup.yml"
@@ -82,22 +92,6 @@ fi
 case "$scenario_type" in
   yang-push)
     description=$(yq -r '.description // error("setup.description is required")' "$setup_file")
-    startup=$(yq -r '.startup // error("setup.startup is required")' "$setup_file")
-    case "$startup" in
-      collector-first|routers-first) ;;
-      *)
-        echo "Unsupported startup order: $startup" >&2
-        exit 1
-        ;;
-    esac
-
-    udp_listener="${E2E_LISTENER_IP:?}:${E2E_LISTENER_PORT:?}"
-    router=$(yq -c --arg ip "${E2E_ROUTER_IP:?}" --arg listener "$udp_listener" '
-      .router
-      | .device_count = 1
-      | .start_ip = $ip
-      | .yang_push = ((.yang_push // {}) + {collector: $listener})
-    ' "$setup_file")
     ;;
   *)
     echo "Unsupported setup type: $scenario_type" >&2
@@ -117,6 +111,7 @@ export NETCALYX_CONFIG="$temp_dir/netcalyx.yaml"
 export KEYS_DIR="$temp_dir"
 export ADMIN_DIR="$temp_dir/admin"
 export COMPOSE_PROJECT_NAME="netcalyx-e2e-$$"
+export E2E_COLLECTOR_STARTED_FILE="$temp_dir/collector-started"
 log_dir=${E2E_LOG_DIR:-"$e2e_dir/logs"}
 stack_attempted=false
 
@@ -187,40 +182,6 @@ if grep -Fq '${E2E_' "$NETCALYX_CONFIG"; then
   exit 1
 fi
 
-create_router() {
-  echo "Creating router"
-  curl -fsS -X POST "$nl6_api_url/devices" \
-    -H 'Content-Type: application/json' --data-binary "$router"
-}
-
-wait_for_router_init() {
-  local attempt status
-
-  # Three subscription-started notifications and one initial push-update.
-  echo "Waiting for the router to attempt its initial YANG-Push messages"
-
-  for ((attempt = 0; attempt < 60; attempt++)); do
-    status=$(curl -fsS "$nl6_api_url/yangpush/status")
-    if jq -e \
-      --arg collector "$udp_listener" '
-        .subsystem_active == true and
-        .devices_exporting >= 1 and
-        any(.collectors[];
-          .collector == $collector and
-          .devices >= 1 and
-          (.messages_sent + .send_failures) >= 4
-        )
-      ' <<< "$status" > /dev/null; then
-      echo "Initial YANG-Push messages were attempted"
-      return
-    fi
-    sleep 1
-  done
-
-  echo "Timed out waiting for 4 initial YANG-Push messages to be attempted" >&2
-  exit 1
-}
-
 case "$scenario_type" in
   yang-push)
     export COMPOSE_FILE="$e2e_dir/common/compose/yang_push.yml"
@@ -231,16 +192,12 @@ case "$scenario_type" in
     compose build schema-registry
     compose up -d --wait kafka schema-registry nl6
 
-    if [[ "$startup" == routers-first ]]; then
-      create_router
-      wait_for_router_init
-    fi
-    echo "Starting NetCalyx"
-    compose up -d --wait netcalyx
-    sleep 5
-    if [[ "$startup" == collector-first ]]; then
-      create_router
-    fi
+    # test.yml starts NetCalyx through start_netcalyx.sh, creates the router
+    # and triggers the input. --keep leaves the router in place for the admin
+    # API check.
+    echo "Running nl6-e2e"
+    nl6-e2e run "$scenario_dir/test.yml" --keep \
+      --nl6 "http://$E2E_HOST_IP:$E2E_NL6_HOST_PORT" --out "$temp_dir/expected.json"
     ;;
   *)
     echo "Unsupported scenario type: $scenario_type" >&2
@@ -251,5 +208,7 @@ esac
 # Run the test.
 echo "Running test framework"
 cargo run --locked -q -p netcalyx-e2e --bin netcalyx-e2e-test-framework -- \
-  "$scenario_dir" --type "$scenario_type" --cache-dir "$temp_dir/yang-cache"
+  "$scenario_dir" --type "$scenario_type" --cache-dir "$temp_dir/yang-cache" \
+  --expected "$temp_dir/expected.json" \
+  --collector-started "$(< "$E2E_COLLECTOR_STARTED_FILE")"
 echo "Scenario verification passed: $scenario"

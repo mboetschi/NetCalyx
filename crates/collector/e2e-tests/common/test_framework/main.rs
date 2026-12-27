@@ -20,6 +20,7 @@ mod yang_push;
 
 use admin_api::AdminCredentials;
 use anyhow::Result;
+use chrono::{DateTime, FixedOffset};
 use clap::Parser;
 use std::net::Ipv4Addr;
 use std::num::NonZeroU16;
@@ -34,6 +35,12 @@ struct Args {
     test_type: TestType,
     #[arg(long)]
     cache_dir: PathBuf,
+    /// The `expected.json` that `nl6-e2e run` wrote for this scenario.
+    #[arg(long)]
+    expected: PathBuf,
+    /// When the collector began to listen, RFC 3339, by nl6's clock.
+    #[arg(long, value_parser = DateTime::parse_from_rfc3339)]
+    collector_started: DateTime<FixedOffset>,
     #[command(flatten)]
     endpoints: Endpoints,
     #[command(flatten)]
@@ -49,12 +56,8 @@ struct Endpoints {
     kafka_port: NonZeroU16,
     #[arg(long, env = "E2E_REGISTRY_HOST_PORT")]
     registry_port: NonZeroU16,
-    #[arg(long, env = "E2E_NL6_HOST_PORT")]
-    nl6_port: NonZeroU16,
     #[arg(long, env = "E2E_ADMIN_HOST_PORT")]
     admin_port: NonZeroU16,
-    #[arg(long, env = "E2E_ROUTER_IP")]
-    router_ip: Ipv4Addr,
     #[arg(long, env = "E2E_TOPIC", value_parser = clap::builder::NonEmptyStringValueParser::new())]
     topic: String,
 }
@@ -66,10 +69,6 @@ impl Endpoints {
 
     fn schema_registry_url(&self) -> String {
         format!("http://{}:{}", self.host_ip, self.registry_port)
-    }
-
-    fn nl6_api_url(&self) -> String {
-        format!("http://{}:{}/api/v1", self.host_ip, self.nl6_port)
     }
 
     fn admin_api_url(&self) -> String {
@@ -89,6 +88,8 @@ async fn main() -> Result<()> {
         TestType::YangPush => {
             yang_push::run(
                 &args.scenario_dir,
+                &args.expected,
+                args.collector_started,
                 &args.cache_dir,
                 &args.endpoints,
                 &args.admin_credentials,

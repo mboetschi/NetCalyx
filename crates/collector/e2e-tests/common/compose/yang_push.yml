@@ -73,8 +73,9 @@ services:
 
   # nl6 creates the simulated routers in a network namespace through its API.
   nl6:
-    # Override NL6_IMAGE to test another nl6 build.
-    image: ${NL6_IMAGE:-ghcr.io/labmonkeys-space/nl6:v0.40.2}
+    # run_scenario.sh sets NL6_IMAGE to the release in endpoints.env. Set it
+    # yourself to test another nl6 build.
+    image: ${NL6_IMAGE:?NL6_IMAGE must be set}
     cap_add:
       - NET_ADMIN
       - SYS_ADMIN

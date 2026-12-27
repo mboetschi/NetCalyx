@@ -360,6 +360,13 @@ jobs:
           path: ${{ runner.temp }}
       - name: Load netcalyx-collector image
         run: docker load -i "$RUNNER_TEMP/netcalyx-collector.tar.gz"
+      - name: Read the nl6 release from endpoints.env
+        id: nl6
+        run: grep '^E2E_NL6_VERSION=' crates/collector/e2e-tests/common/endpoints.env >> "$GITHUB_OUTPUT"
+      # The pin is the action's code. The runner it installs is the release above.
+      - uses: labmonkeys-space/nl6/.github/actions/setup-nl6-e2e@dbd9486b4e0739b3fded7ba40d5cd62d7ffb0402 # v0.43.0
+        with:
+          version: ${{ steps.nl6.outputs.E2E_NL6_VERSION }}
       - name: Run scenario
         run: bash crates/collector/e2e-tests/common/run_scenario.sh "crates/collector/e2e-tests/scenarios/${{ matrix.scenario }}"
       - name: Upload e2e logs

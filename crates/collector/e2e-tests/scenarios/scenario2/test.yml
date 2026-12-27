@@ -1,0 +1,30 @@
+version: 1
+nl6:
+  flags: [-netconf-enable]
+  authorized_keys: ${KEYS_DIR}/id_ed25519.pub
+fleet:
+  devices:
+    - start_ip: ${E2E_ROUTER_IP}
+      device_count: 1
+      resource_file: huawei_ne8000.json
+      yang_push: {collector: "${E2E_LISTENER_IP}:${E2E_LISTENER_PORT}"}
+steps:
+  # The router attempts its start burst while nothing listens.
+  - wait:
+      sent: {protocol: yang-push, kind: subscription-started, each_device: true, attempted: true, count: 4}
+      timeout: 60s
+  - run: ../../common/start_netcalyx.sh
+  # A run step does not move the point a wait counts from, so the first
+  # update of a subscription may predate the collector. The second one comes a
+  # period of 60 s later, after the collector has started.
+  - wait:
+      sent: {protocol: yang-push, kind: push-update, subscription_id: 8, count: 2}
+      timeout: 150s
+  # verification.yml lists the updates of these subscriptions as dropped. The
+  # check needs nl6 to have sent each of them to the running collector.
+  - wait:
+      sent: {protocol: yang-push, kind: push-update, subscription_id: 6, count: 2}
+      timeout: 150s
+  - wait:
+      sent: {protocol: yang-push, kind: push-update, subscription_id: 12, count: 2}
+      timeout: 150s
